@@ -109,3 +109,9 @@ Unter **Einstellungen → Darstellung**:
 Die Einstellungen gelten nur für das jeweilige Gerät und werden nicht mit Google Drive abgeglichen. (Zwischenspeicher-Version: finanzen-v7.)
 
 **Update 2.2:** Das Aussehen (Design hell/dunkel, Glaseffekt, Regler, Hintergrund, Farbe und Bild) wird jetzt mit Google Drive abgeglichen und gilt auf PC und Handy gleich. Dafür muss auf beiden Geräten Google Drive verbunden sein. Dein Bild wird dafür auf maximal 1200 Pixel verkleinert. (Zwischenspeicher-Version: finanzen-v8.)
+
+**Update 2.4:** Beim Aktualisieren löscht das Haushaltsbuch nur noch seinen eigenen Zwischenspeicher. So bleibt die Schwester-App "Hauskosten" unter derselben Adresse auch offline nutzbar.
+
+**Update 2.5:** Beträge mit Tausenderpunkt ohne Komma werden richtig gelesen: "1.234" sind jetzt 1.234 € statt 1,23 €.
+
+**Update 2.6:** Neue Adressen für Manifest und Icons, damit das App-Symbol nach einer Neuinstallation wieder erscheint. (Zwischenspeicher-Version: finanzen-v12.)
