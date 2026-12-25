@@ -1,6 +1,6 @@
-'use strict';
-// Bei jeder Änderung an den App-Dateien die Versionsnummer erhöhen.
-const CACHE = 'finanzen-v5';
+﻿'use strict';
+// Bei jeder Ã„nderung an den App-Dateien die Versionsnummer erhÃ¶hen.
+const CACHE = 'finanzen-v6';
 const FILES = ['./', 'index.html', 'style.css', 'app.js', 'manifest.webmanifest', 'fonts/plusjakartasans-latin.woff2',
   'icons/icon-192.png', 'icons/icon-512.png', 'icons/icon-maskable-512.png', 'icons/apple-touch-icon.png', 'icons/favicon-32.png', 'icons/favicon-64.png'];
 
@@ -32,3 +32,4 @@ self.addEventListener('fetch', e => {
     })
   );
 });
+

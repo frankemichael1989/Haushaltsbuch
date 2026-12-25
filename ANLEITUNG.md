@@ -81,3 +81,21 @@ In der alten App unter *Einstellungen → JSON speichern* eine Sicherung erstell
   neue Version laden.
 - **Datei im Drive umbenennen oder verschieben** ist okay. Löschst du sie, legt die App beim nächsten Abgleich aus den
   lokalen Daten eine neue an.
+
+---
+
+## Neu in Version 2 (Apple-Design)
+
+- **Neues Design** im Apple-Stil mit Seitenleiste am PC und Tab-Leiste am Handy. Weniger Wichtiges (Regelmäßig, Kategorien, Einstellungen) liegt am Handy unter „Mehr".
+- **Budgets:** eigener Tab mit Gesamtbudget, Prognose und Farbstufen (bis 75 % grün, bis 90 % gelb, bis 100 % rot, darüber violett). „Bearbeiten" setzt alle Limits auf einmal. Den Rest eines Monats kannst du einzeln oder für alle Kategorien in den nächsten Monat übertragen, jederzeit rückgängig.
+- **Sparziele:** Zielbetrag, optionales Datum, Einzahlen und Entnehmen, Fortschrittsring und Verlaufsdiagramm (Ist gegen Soll).
+- **Konten:** Anfangsbestand eintragen (Kategorien und Konten), dann zeigt die Übersicht Kontostände. Umbuchungen zwischen Konten legst du beim Buchen als dritte Art „Umbuchung" an.
+- **Vorschläge:** Tippst du eine bekannte Notiz, füllt die App Kategorie, Konto, Tags und Betrag der letzten gleichen Buchung vor.
+- **Vergleiche:** Vormonat und Vorjahr, größte Veränderungen und ein 12-Monats-Verlauf pro Kategorie in der Übersicht.
+- **Einrichtungsassistent** für Google Drive unter Einstellungen.
+- **Bericht (PDF):** Button „Bericht (PDF)" in der Übersicht. Im Druckfenster „Als PDF speichern" wählen.
+
+### Update einspielen
+1. Alle Dateien und die Ordner `icons` und `fonts` aus der ZIP-Datei in dein GitHub-Repository hochladen und vorhandene Dateien ersetzen.
+2. Die Seite im Browser mit Strg+F5 neu laden. Auf dem Handy die App einmal schließen und neu öffnen. (Zwischenspeicher-Version: finanzen-v6.)
+3. Deine Daten bleiben erhalten. Die neuen Funktionen nutzen dieselbe Datei in Google Drive.
