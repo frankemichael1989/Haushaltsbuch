@@ -1444,4 +1444,9 @@ applyTheme();
 render();
 setStatus(navigator.onLine ? 'idle' : 'offline');
 if (gisReady()) sync(false); else if (!navigator.onLine) setStatus('offline');
-if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js').catch(() => { });
+if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
+  // Kommt eine neue App-Version, einmal automatisch neu laden, damit alte Geräte sofort aufholen.
+  const hadController = !!navigator.serviceWorker.controller; let reloaded = false;
+  navigator.serviceWorker.addEventListener('controllerchange', () => { if (hadController && !reloaded) { reloaded = true; location.reload(); } });
+  navigator.serviceWorker.register('sw.js').catch(() => { });
+}

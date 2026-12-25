@@ -1,6 +1,6 @@
 ﻿'use strict';
-// Bei jeder Ã„nderung an den App-Dateien die Versionsnummer erhÃ¶hen.
-const CACHE = 'finanzen-v8';
+// Bei jeder Aenderung an den App-Dateien die Versionsnummer erhoehen.
+const CACHE = 'finanzen-v9';
 const FILES = ['./', 'index.html', 'style.css', 'app.js', 'manifest.webmanifest', 'fonts/plusjakartasans-latin.woff2',
   'icons/icon-192.png', 'icons/icon-512.png', 'icons/icon-maskable-512.png', 'icons/apple-touch-icon.png', 'icons/favicon-32.png', 'icons/favicon-64.png'];
 
@@ -16,22 +16,16 @@ self.addEventListener('activate', e => {
   );
 });
 
-// Eigene Dateien: erst Cache (schnell, offline), im Hintergrund aktualisieren.
+// Eigene Dateien: erst das Netz (damit Updates sofort ankommen), ohne Netz der Zwischenspeicher.
 self.addEventListener('fetch', e => {
   const req = e.request;
   if (req.method !== 'GET') return;
   const url = new URL(req.url);
   if (url.origin !== location.origin) return; // Google-Anfragen nie anfassen
   e.respondWith(
-    caches.match(req, { ignoreSearch: true }).then(cached => {
-      const net = fetch(req).then(res => {
-        if (res && res.ok) { const copy = res.clone(); caches.open(CACHE).then(c => c.put(req, copy)); }
-        return res;
-      }).catch(() => cached || (req.mode === 'navigate' ? caches.match('index.html') : undefined));
-      return cached || net;
-    })
+    fetch(req, { cache: 'no-cache' }).then(res => {
+      if (res && res.ok) { const copy = res.clone(); caches.open(CACHE).then(c => c.put(req, copy)); }
+      return res;
+    }).catch(() => caches.match(req, { ignoreSearch: true }).then(c => c || (req.mode === 'navigate' ? caches.match('index.html') : undefined)))
   );
 });
-
-
-
