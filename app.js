@@ -37,7 +37,7 @@ function toast(msg) {
 }
 
 // ───────────────────────── Daten ─────────────────────────
-const LS = { data: 'fin.data.v1', cid: 'fin.clientId', fileId: 'fin.fileId', theme: 'fin.theme', connected: 'fin.connected', dirty: 'fin.dirty', lastSync: 'fin.lastSync' };
+const LS = { data: 'fin.data.v1', cid: 'fin.clientId', fileId: 'fin.fileId', theme: 'fin.theme', connected: 'fin.connected', dirty: 'fin.dirty', lastSync: 'fin.lastSync', look: 'fin.look', bgimg: 'fin.bgimg' };
 const COLLS = ['categories', 'accounts', 'tags', 'transactions', 'recurring', 'carry', 'goals', 'deposits'];
 const FILE_NAME = 'Finanzen-Daten.json';
 const FOLDER_NAME = 'Haushaltsbuch';
@@ -793,7 +793,7 @@ function renderSettings(el) {
       ${connected ? '<button class="btn danger" id="disconnect">Trennen</button>' : ''}</div>
     <div class="small muted" style="margin-top:8px">${last ? 'Letzter Abgleich: ' + new Date(+last).toLocaleString('de-DE') : 'Noch nicht abgeglichen.'}</div>
     <div class="small err" id="syncmsg">${esc(lastError)}</div></div>`;
-  h += `<div class="card"><h2>Darstellung</h2><label>Design<select id="theme">${[['system', 'Wie Gerät'], ['light', 'Hell'], ['dark', 'Dunkel']].map(([k, v]) => `<option value="${k}" ${theme === k ? 'selected' : ''}>${v}</option>`).join('')}</select></label></div>`;
+  h += lookCardHtml(theme);
   h += `<div class="card"><h2>Export, Sicherung und Import</h2>
     <div class="small muted">CSV öffnest du in Excel. Die JSON-Sicherung enthält alles. Beim Laden werden die Daten mit den vorhandenen zusammengeführt, nichts wird überschrieben. Auch Dateien aus der früheren Haushaltsbuch-Version (Gemini) lassen sich laden.</div>
     <div class="actions" style="justify-content:flex-start"><button class="btn" id="csv">CSV exportieren</button><button class="btn" id="jsonout">JSON sichern</button>
@@ -812,6 +812,7 @@ function renderSettings(el) {
   const dc = $('#disconnect', el);
   if (dc) dc.onclick = () => { localStorage.removeItem(LS.connected); token = null; setStatus(); render(); toast('Getrennt. Lokale Daten bleiben erhalten.'); };
   $('#theme', el).onchange = e => { localStorage.setItem(LS.theme, e.target.value); applyTheme(); };
+  bindLook(el);
   $('#csv', el).onclick = exportCsv;
   $('#jsonout', el).onclick = () => { download(`Finanzen-Sicherung-${today()}.json`, payload(), 'application/json'); toast('Sicherung gespeichert.'); };
   $('#jsonin', el).onchange = e => { const f = e.target.files[0]; if (f) importJson(f); e.target.value = ''; };
@@ -1212,6 +1213,7 @@ $('#fab').onclick = () => openEntry('tx');
 function applyTheme() {
   const t = localStorage.getItem(LS.theme) || 'system';
   if (t === 'system') document.documentElement.removeAttribute('data-theme'); else document.documentElement.setAttribute('data-theme', t);
+  applyLook();
 }
 $('#themeBtn').onclick = () => {
   const dark = document.documentElement.getAttribute('data-theme') === 'dark' || (!document.documentElement.getAttribute('data-theme') && matchMedia('(prefers-color-scheme: dark)').matches);
@@ -1340,6 +1342,96 @@ window.gisLoaded = () => sync(false);
 window.addEventListener('online', () => sync(false));
 window.addEventListener('offline', () => setStatus('offline'));
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') { if (now() - lastBeat > 30000) sync(false); render(); } });
+
+// ───────────────────────── Glaseffekt und Hintergrund (nur auf diesem Gerät gespeichert) ─────────────────────────
+const BG_PRESETS = {
+  plain: ['Einfarbig', null, null],
+  neutral: ['Neutral',
+    'radial-gradient(800px 520px at 85% -5%, rgba(255,255,255,.95), transparent 65%), radial-gradient(700px 500px at 0% 70%, rgba(255,255,255,.55), transparent 70%), linear-gradient(160deg,#eceef3,#dce0e8)',
+    'radial-gradient(800px 520px at 85% -5%, rgba(140,150,170,.26), transparent 65%), radial-gradient(700px 500px at 0% 70%, rgba(110,120,140,.16), transparent 70%), linear-gradient(160deg,#0c0d10,#181a1f)'],
+  nebel: ['Nebel', 'linear-gradient(160deg,#e3ecf7,#c9d8ec 55%,#dbe2ee)', 'linear-gradient(160deg,#0b1424,#16263d 55%,#0f1a2c)'],
+  salbei: ['Salbei', 'linear-gradient(160deg,#e4ede6,#cbdccf 55%,#e0e8de)', 'linear-gradient(160deg,#0b1812,#17291f 55%,#0e1b14)'],
+  sand: ['Sand', 'linear-gradient(160deg,#f1e9de,#e3d7c7 55%,#eee5d8)', 'linear-gradient(160deg,#1a1511,#2a221b 55%,#1c1712)'],
+  graphit: ['Graphit', 'linear-gradient(160deg,#dcdee3,#c4c7ce 55%,#d6d8dd)', 'linear-gradient(160deg,#040405,#17181b 55%,#0a0a0c)'],
+  aurora: ['Aurora', 'radial-gradient(500px 420px at 85% 8%, rgba(90,200,250,.55), transparent 70%), radial-gradient(520px 460px at 5% 60%, rgba(255,149,0,.3), transparent 70%), linear-gradient(155deg,#cfe0ff,#e3d6ff 55%,#ffd8e6)',
+    'radial-gradient(500px 420px at 85% 8%, rgba(60,140,230,.5), transparent 70%), radial-gradient(520px 460px at 5% 60%, rgba(190,90,60,.3), transparent 70%), linear-gradient(155deg,#0b2a66,#3d1f80 55%,#7a2459)']
+};
+const LOOK_DEFAULT = { glass: true, a: 40, blur: 24, bg: 'neutral', color: '#7f9cc7' };
+const getLook = () => { try { return { ...LOOK_DEFAULT, ...JSON.parse(localStorage.getItem(LS.look) || '{}') }; } catch { return { ...LOOK_DEFAULT }; } };
+const saveLook = L => localStorage.setItem(LS.look, JSON.stringify(L));
+const isDark = () => { const t = localStorage.getItem(LS.theme) || 'system'; return t === 'dark' || (t === 'system' && matchMedia('(prefers-color-scheme: dark)').matches); };
+function bgFill(L, dark) {
+  if (L.bg === 'color') return dark
+    ? `linear-gradient(160deg, color-mix(in srgb, ${L.color} 30%, #000), color-mix(in srgb, ${L.color} 14%, #000))`
+    : `linear-gradient(160deg, color-mix(in srgb, ${L.color} 28%, #fff), color-mix(in srgb, ${L.color} 52%, #fff))`;
+  if (L.bg === 'image') {
+    const img = localStorage.getItem(LS.bgimg);
+    if (img) return `linear-gradient(${dark ? 'rgba(0,0,0,.4),rgba(0,0,0,.4)' : 'rgba(255,255,255,.2),rgba(255,255,255,.2)'}), url("${img}")`;
+    return null;
+  }
+  const p = BG_PRESETS[L.bg]; return p ? (dark ? p[2] : p[1]) : null;
+}
+function applyLook() {
+  const L = getLook(), r = document.documentElement, fill = bgFill(L, isDark());
+  r.dataset.glass = L.glass ? 'on' : 'off';
+  r.style.setProperty('--ga', (0.95 - L.a * 0.0065).toFixed(3));
+  r.style.setProperty('--blur', L.blur + 'px');
+  if (fill) { r.style.setProperty('--bgfill', fill); r.dataset.bg = 'on'; } else { r.style.removeProperty('--bgfill'); r.dataset.bg = 'off'; }
+}
+matchMedia('(prefers-color-scheme: dark)').addEventListener?.('change', applyLook);
+function lookCardHtml(theme) {
+  const L = getLook(), dark = isDark();
+  const opts = Object.entries(BG_PRESETS).map(([k, p]) => {
+    const st = p[1] ? `background:${dark ? p[2] : p[1]}` : 'background:var(--bg)';
+    return `<button type="button" class="bgopt ${L.bg === k ? 'on' : ''}" data-bg="${k}"><i style="${st}"></i>${p[0]}</button>`;
+  }).join('');
+  const hasImg = !!localStorage.getItem(LS.bgimg);
+  return `<div class="card"><h2>Darstellung</h2>
+    <label>Design<select id="theme">${[['system', 'Wie Gerät'], ['light', 'Hell'], ['dark', 'Dunkel']].map(([k, v]) => `<option value="${k}" ${theme === k ? 'selected' : ''}>${v}</option>`).join('')}</select></label>
+    <label>Glaseffekt</label>
+    <div class="seg" id="glassseg"><button type="button" data-g="1" class="${L.glass ? 'on' : ''}">An</button><button type="button" data-g="0" class="${L.glass ? '' : 'on'}">Aus</button></div>
+    <div id="glassopts" ${L.glass ? '' : 'hidden'}>
+      <label>Durchsichtigkeit<div class="rng"><input type="range" id="lk-a" min="0" max="80" value="${L.a}"><output id="lk-ao">${L.a} %</output></div></label>
+      <label>Unschärfe<div class="rng"><input type="range" id="lk-b" min="0" max="40" value="${L.blur}"><output id="lk-bo">${L.blur} px</output></div></label>
+    </div>
+    <label>Hintergrund</label>
+    <div class="bgopts">${opts}
+      <button type="button" class="bgopt ${L.bg === 'color' ? 'on' : ''}" data-bg="color"><i style="background:linear-gradient(160deg,${esc(L.color)},color-mix(in srgb, ${esc(L.color)} 40%, ${dark ? '#000' : '#fff'}))"></i>Eigene Farbe</button>
+      <button type="button" class="bgopt ${L.bg === 'image' ? 'on' : ''}" data-bg="image"><i style="${hasImg ? `background-image:url('${localStorage.getItem(LS.bgimg)}')` : 'background:var(--soft)'}"></i>Eigenes Bild</button>
+    </div>
+    <div id="bgextra" style="margin-top:10px">
+      ${L.bg === 'color' ? `<label style="margin:0">Farbe wählen<input type="color" id="lk-c" value="${esc(L.color)}"></label>` : ''}
+      ${L.bg === 'image' ? `<div class="actions" style="justify-content:flex-start;margin-top:0"><label class="btn" style="margin:0;font-size:1rem">Bild auswählen<input type="file" id="lk-img" accept="image/*" hidden></label>${hasImg ? '<button type="button" class="btn danger" id="lk-imgdel">Bild entfernen</button>' : ''}</div>` : ''}
+    </div>
+    <div class="small muted" style="margin-top:10px">Diese Einstellungen gelten nur für dieses Gerät. Bei „Aus" sind alle Flächen undurchsichtig. Dein Bild wird verkleinert und bleibt auf dem Gerät.</div></div>`;
+}
+function bindLook(el) {
+  const upd = patch => { saveLook({ ...getLook(), ...patch }); applyLook(); };
+  $$('#glassseg button', el).forEach(b => b.onclick = () => { upd({ glass: b.dataset.g === '1' }); render(); });
+  const a = $('#lk-a', el); if (a) { a.oninput = () => { $('#lk-ao', el).textContent = a.value + ' %'; upd({ a: +a.value }); }; }
+  const bl = $('#lk-b', el); if (bl) { bl.oninput = () => { $('#lk-bo', el).textContent = bl.value + ' px'; upd({ blur: +bl.value }); }; }
+  $$('.bgopt', el).forEach(b => b.onclick = () => {
+    upd({ bg: b.dataset.bg });
+    if (b.dataset.bg === 'image' && !localStorage.getItem(LS.bgimg)) toast('Wähle unten ein Bild aus.');
+    render();
+  });
+  const c = $('#lk-c', el); if (c) c.oninput = () => upd({ color: c.value });
+  const fi = $('#lk-img', el);
+  if (fi) fi.onchange = () => {
+    const file = fi.files[0]; if (!file) return;
+    const img = new Image(), url = URL.createObjectURL(file);
+    img.onload = () => {
+      const s = Math.min(1, 1400 / Math.max(img.width, img.height)), cv = document.createElement('canvas');
+      cv.width = Math.round(img.width * s); cv.height = Math.round(img.height * s);
+      cv.getContext('2d').drawImage(img, 0, 0, cv.width, cv.height); URL.revokeObjectURL(url);
+      try { localStorage.setItem(LS.bgimg, cv.toDataURL('image/jpeg', 0.78)); upd({ bg: 'image' }); render(); }
+      catch { toast('Das Bild ist zu groß für den Gerätespeicher. Nimm ein kleineres.'); }
+    };
+    img.onerror = () => toast('Das Bild konnte nicht gelesen werden.');
+    img.src = url;
+  };
+  const fd = $('#lk-imgdel', el); if (fd) fd.onclick = () => { localStorage.removeItem(LS.bgimg); upd({ bg: 'neutral' }); render(); };
+}
 
 // ───────────────────────── Start ─────────────────────────
 applyTheme();

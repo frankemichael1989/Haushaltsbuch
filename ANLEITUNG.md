@@ -99,3 +99,11 @@ In der alten App unter *Einstellungen → JSON speichern* eine Sicherung erstell
 1. Alle Dateien und die Ordner `icons` und `fonts` aus der ZIP-Datei in dein GitHub-Repository hochladen und vorhandene Dateien ersetzen.
 2. Die Seite im Browser mit Strg+F5 neu laden. Auf dem Handy die App einmal schließen und neu öffnen. (Zwischenspeicher-Version: finanzen-v6.)
 3. Deine Daten bleiben erhalten. Die neuen Funktionen nutzen dieselbe Datei in Google Drive.
+
+## Glaseffekt und Hintergrund (Version 2.1)
+
+Unter **Einstellungen → Darstellung**:
+- **Glaseffekt** an oder aus. Bei „An" sind Karten, Kopfzeile, Dialoge und die Tab-Leiste durchscheinend, am Handy schwebt die Leiste unten.
+- **Durchsichtigkeit** und **Unschärfe** per Regler.
+- **Hintergrund:** Einfarbig, Neutral (Standard), Nebel, Salbei, Sand, Graphit, Aurora, eine eigene Farbe oder ein eigenes Bild.
+Die Einstellungen gelten nur für das jeweilige Gerät und werden nicht mit Google Drive abgeglichen. (Zwischenspeicher-Version: finanzen-v7.)
