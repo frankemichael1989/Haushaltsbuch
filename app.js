@@ -21,7 +21,6 @@ const shortMoney = c => { const v = c / 100; return v >= 1000 ? (v / 1000).toFix
 function parseAmount(str) {
   let s = String(str).replace(/[€\s]/g, '');
   if (s.includes(',')) s = s.replace(/\./g, '').replace(',', '.');
-  else if (/^-?[1-9]\d{0,2}(\.\d{3})+$/.test(s)) s = s.replace(/\./g, ''); // 1.234 sind eintausendzweihundertvierunddreißig
   const n = Number(s);
   return Number.isFinite(n) ? Math.round(n * 100) : NaN;
 }
