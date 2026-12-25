@@ -107,3 +107,5 @@ Unter **Einstellungen → Darstellung**:
 - **Durchsichtigkeit** und **Unschärfe** per Regler.
 - **Hintergrund:** Einfarbig, Neutral (Standard), Nebel, Salbei, Sand, Graphit, Aurora, eine eigene Farbe oder ein eigenes Bild.
 Die Einstellungen gelten nur für das jeweilige Gerät und werden nicht mit Google Drive abgeglichen. (Zwischenspeicher-Version: finanzen-v7.)
+
+**Update 2.2:** Das Aussehen (Design hell/dunkel, Glaseffekt, Regler, Hintergrund, Farbe und Bild) wird jetzt mit Google Drive abgeglichen und gilt auf PC und Handy gleich. Dafür muss auf beiden Geräten Google Drive verbunden sein. Dein Bild wird dafür auf maximal 1200 Pixel verkleinert. (Zwischenspeicher-Version: finanzen-v8.)

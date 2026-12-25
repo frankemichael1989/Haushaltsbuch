@@ -1,6 +1,6 @@
 ﻿'use strict';
 // Bei jeder Ã„nderung an den App-Dateien die Versionsnummer erhÃ¶hen.
-const CACHE = 'finanzen-v7';
+const CACHE = 'finanzen-v8';
 const FILES = ['./', 'index.html', 'style.css', 'app.js', 'manifest.webmanifest', 'fonts/plusjakartasans-latin.woff2',
   'icons/icon-192.png', 'icons/icon-512.png', 'icons/icon-maskable-512.png', 'icons/apple-touch-icon.png', 'icons/favicon-32.png', 'icons/favicon-64.png'];
 
@@ -32,5 +32,6 @@ self.addEventListener('fetch', e => {
     })
   );
 });
+
 
 

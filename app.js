@@ -38,7 +38,7 @@ function toast(msg) {
 
 // ───────────────────────── Daten ─────────────────────────
 const LS = { data: 'fin.data.v1', cid: 'fin.clientId', fileId: 'fin.fileId', theme: 'fin.theme', connected: 'fin.connected', dirty: 'fin.dirty', lastSync: 'fin.lastSync', look: 'fin.look', bgimg: 'fin.bgimg' };
-const COLLS = ['categories', 'accounts', 'tags', 'transactions', 'recurring', 'carry', 'goals', 'deposits'];
+const COLLS = ['categories', 'accounts', 'tags', 'transactions', 'recurring', 'carry', 'goals', 'deposits', 'prefs'];
 const FILE_NAME = 'Finanzen-Daten.json';
 const FOLDER_NAME = 'Haushaltsbuch';
 
@@ -79,7 +79,7 @@ function seed() {
   return {
     categories,
     accounts: [['bar', 'Bar'], ['ec', 'EC-Karte'], ['kredit', 'Kreditkarte'], ['ueb', 'Überweisung/Lastschrift']].map(([id, name]) => ({ id: 'a-' + id, name, updatedAt: 1 })),
-    tags: [], transactions: [], recurring: [], carry: [], goals: [], deposits: []
+    tags: [], transactions: [], recurring: [], carry: [], goals: [], deposits: [], prefs: []
   };
 }
 let db = loadLocal();
@@ -783,7 +783,7 @@ function renderCats(el) {
 function renderSettings(el) {
   const cid = localStorage.getItem(LS.cid) || '';
   const connected = localStorage.getItem(LS.connected) === '1';
-  const theme = localStorage.getItem(LS.theme) || 'system';
+  const theme = getLook().theme;
   const last = localStorage.getItem(LS.lastSync);
   let h = `<div class="card"><h2>Abgleich mit Google Drive</h2>
     <div class="small muted">Die Datei „${FILE_NAME}" liegt im Drive-Ordner „${FOLDER_NAME}". Die App sieht nur diese eigenen Dateien.</div>
@@ -811,7 +811,7 @@ function renderSettings(el) {
   $('#connect', el).onclick = () => { const v = $('#cid', el).value.trim(); if (v !== cid) $('#savecid', el).click(); sync(true); };
   const dc = $('#disconnect', el);
   if (dc) dc.onclick = () => { localStorage.removeItem(LS.connected); token = null; setStatus(); render(); toast('Getrennt. Lokale Daten bleiben erhalten.'); };
-  $('#theme', el).onchange = e => { localStorage.setItem(LS.theme, e.target.value); applyTheme(); };
+  $('#theme', el).onchange = e => { saveLook({ theme: e.target.value }); applyTheme(); };
   bindLook(el);
   $('#csv', el).onclick = exportCsv;
   $('#jsonout', el).onclick = () => { download(`Finanzen-Sicherung-${today()}.json`, payload(), 'application/json'); toast('Sicherung gespeichert.'); };
@@ -1211,13 +1211,13 @@ function go(v) { view = v; render(); window.scrollTo(0, 0); }
 $$('#nav button').forEach(b => b.onclick = () => go(b.dataset.view));
 $('#fab').onclick = () => openEntry('tx');
 function applyTheme() {
-  const t = localStorage.getItem(LS.theme) || 'system';
+  const t = getLook().theme;
   if (t === 'system') document.documentElement.removeAttribute('data-theme'); else document.documentElement.setAttribute('data-theme', t);
   applyLook();
 }
 $('#themeBtn').onclick = () => {
   const dark = document.documentElement.getAttribute('data-theme') === 'dark' || (!document.documentElement.getAttribute('data-theme') && matchMedia('(prefers-color-scheme: dark)').matches);
-  localStorage.setItem(LS.theme, dark ? 'light' : 'dark'); applyTheme(); if (view === 'settings') render();
+  saveLook({ theme: dark ? 'light' : 'dark' }); applyTheme(); if (view === 'settings') render();
 };
 
 // ───────────────────────── Google Drive Sync ─────────────────────────
@@ -1295,7 +1295,7 @@ async function sync(interactive = false) {
     if (remote) {
       const m = mergeDb(db, remote);
       db = m.db; saveLocal();
-      if (m.localChanged) render();
+      if (m.localChanged) { applyTheme(); render(); }
       if (m.remoteChanged || !localStorage.getItem(LS.lastSync)) await uploadFile(fid);
     } else {
       fid = await createFile();
@@ -1357,22 +1357,27 @@ const BG_PRESETS = {
     'radial-gradient(500px 420px at 85% 8%, rgba(60,140,230,.5), transparent 70%), radial-gradient(520px 460px at 5% 60%, rgba(190,90,60,.3), transparent 70%), linear-gradient(155deg,#0b2a66,#3d1f80 55%,#7a2459)']
 };
 const LOOK_DEFAULT = { glass: true, a: 40, blur: 24, bg: 'neutral', color: '#7f9cc7' };
-const getLook = () => { try { return { ...LOOK_DEFAULT, ...JSON.parse(localStorage.getItem(LS.look) || '{}') }; } catch { return { ...LOOK_DEFAULT }; } };
-const saveLook = L => localStorage.setItem(LS.look, JSON.stringify(L));
-const isDark = () => { const t = localStorage.getItem(LS.theme) || 'system'; return t === 'dark' || (t === 'system' && matchMedia('(prefers-color-scheme: dark)').matches); };
+function getLook() {
+  let legacy = {}; try { legacy = JSON.parse(localStorage.getItem(LS.look) || '{}'); } catch { /* ignorieren */ }
+  const { id, updatedAt, deleted, ...rest } = act('prefs').find(x => x.id === 'look') || {};
+  return { ...LOOK_DEFAULT, theme: localStorage.getItem(LS.theme) || 'system', image: localStorage.getItem(LS.bgimg) || '', ...legacy, ...rest };
+}
+// Das Aussehen liegt als Eintrag "prefs/look" in den Daten und wird deshalb mit Google Drive auf alle Geräte abgeglichen.
+function saveLook(patch) { upsert('prefs', { ...getLook(), ...patch, id: 'look', deleted: false }); }
+const isDark = () => { const t = getLook().theme; return t === 'dark' || (t === 'system' && matchMedia('(prefers-color-scheme: dark)').matches); };
 function bgFill(L, dark) {
   if (L.bg === 'color') return dark
     ? `linear-gradient(160deg, color-mix(in srgb, ${L.color} 30%, #000), color-mix(in srgb, ${L.color} 14%, #000))`
     : `linear-gradient(160deg, color-mix(in srgb, ${L.color} 28%, #fff), color-mix(in srgb, ${L.color} 52%, #fff))`;
   if (L.bg === 'image') {
-    const img = localStorage.getItem(LS.bgimg);
+    const img = L.image;
     if (img) return `linear-gradient(${dark ? 'rgba(0,0,0,.4),rgba(0,0,0,.4)' : 'rgba(255,255,255,.2),rgba(255,255,255,.2)'}), url("${img}")`;
     return null;
   }
   const p = BG_PRESETS[L.bg]; return p ? (dark ? p[2] : p[1]) : null;
 }
-function applyLook() {
-  const L = getLook(), r = document.documentElement, fill = bgFill(L, isDark());
+function applyLook(preview) {
+  const L = preview || getLook(), r = document.documentElement, fill = bgFill(L, isDark());
   r.dataset.glass = L.glass ? 'on' : 'off';
   r.style.setProperty('--ga', (0.95 - L.a * 0.0065).toFixed(3));
   r.style.setProperty('--blur', L.blur + 'px');
@@ -1385,7 +1390,7 @@ function lookCardHtml(theme) {
     const st = p[1] ? `background:${dark ? p[2] : p[1]}` : 'background:var(--bg)';
     return `<button type="button" class="bgopt ${L.bg === k ? 'on' : ''}" data-bg="${k}"><i style="${st}"></i>${p[0]}</button>`;
   }).join('');
-  const hasImg = !!localStorage.getItem(LS.bgimg);
+  const hasImg = !!L.image;
   return `<div class="card"><h2>Darstellung</h2>
     <label>Design<select id="theme">${[['system', 'Wie Gerät'], ['light', 'Hell'], ['dark', 'Dunkel']].map(([k, v]) => `<option value="${k}" ${theme === k ? 'selected' : ''}>${v}</option>`).join('')}</select></label>
     <label>Glaseffekt</label>
@@ -1397,7 +1402,7 @@ function lookCardHtml(theme) {
     <label>Hintergrund</label>
     <div class="bgopts">${opts}
       <button type="button" class="bgopt ${L.bg === 'color' ? 'on' : ''}" data-bg="color"><i style="background:linear-gradient(160deg,${esc(L.color)},color-mix(in srgb, ${esc(L.color)} 40%, ${dark ? '#000' : '#fff'}))"></i>Eigene Farbe</button>
-      <button type="button" class="bgopt ${L.bg === 'image' ? 'on' : ''}" data-bg="image"><i style="${hasImg ? `background-image:url('${localStorage.getItem(LS.bgimg)}')` : 'background:var(--soft)'}"></i>Eigenes Bild</button>
+      <button type="button" class="bgopt ${L.bg === 'image' ? 'on' : ''}" data-bg="image"><i style="${hasImg ? `background-image:url('${L.image}')` : 'background:var(--soft)'}"></i>Eigenes Bild</button>
     </div>
     <div id="bgextra" style="margin-top:10px">
       ${L.bg === 'color' ? `<label style="margin:0">Farbe wählen<input type="color" id="lk-c" value="${esc(L.color)}"></label>` : ''}
@@ -1406,31 +1411,32 @@ function lookCardHtml(theme) {
     <div class="small muted" style="margin-top:10px">Diese Einstellungen gelten nur für dieses Gerät. Bei „Aus" sind alle Flächen undurchsichtig. Dein Bild wird verkleinert und bleibt auf dem Gerät.</div></div>`;
 }
 function bindLook(el) {
-  const upd = patch => { saveLook({ ...getLook(), ...patch }); applyLook(); };
+  const upd = patch => { saveLook(patch); applyLook(); };
   $$('#glassseg button', el).forEach(b => b.onclick = () => { upd({ glass: b.dataset.g === '1' }); render(); });
-  const a = $('#lk-a', el); if (a) { a.oninput = () => { $('#lk-ao', el).textContent = a.value + ' %'; upd({ a: +a.value }); }; }
-  const bl = $('#lk-b', el); if (bl) { bl.oninput = () => { $('#lk-bo', el).textContent = bl.value + ' px'; upd({ blur: +bl.value }); }; }
+  // Beim Ziehen nur die Vorschau ändern, gespeichert (und abgeglichen) wird erst beim Loslassen.
+  const a = $('#lk-a', el); if (a) { a.oninput = () => { $('#lk-ao', el).textContent = a.value + ' %'; applyLook({ ...getLook(), a: +a.value }); }; a.onchange = () => upd({ a: +a.value }); }
+  const bl = $('#lk-b', el); if (bl) { bl.oninput = () => { $('#lk-bo', el).textContent = bl.value + ' px'; applyLook({ ...getLook(), blur: +bl.value }); }; bl.onchange = () => upd({ blur: +bl.value }); }
   $$('.bgopt', el).forEach(b => b.onclick = () => {
     upd({ bg: b.dataset.bg });
-    if (b.dataset.bg === 'image' && !localStorage.getItem(LS.bgimg)) toast('Wähle unten ein Bild aus.');
+    if (b.dataset.bg === 'image' && !getLook().image) toast('Wähle unten ein Bild aus.');
     render();
   });
-  const c = $('#lk-c', el); if (c) c.oninput = () => upd({ color: c.value });
+  const c = $('#lk-c', el); if (c) { c.oninput = () => applyLook({ ...getLook(), color: c.value }); c.onchange = () => upd({ color: c.value }); }
   const fi = $('#lk-img', el);
   if (fi) fi.onchange = () => {
     const file = fi.files[0]; if (!file) return;
     const img = new Image(), url = URL.createObjectURL(file);
     img.onload = () => {
-      const s = Math.min(1, 1400 / Math.max(img.width, img.height)), cv = document.createElement('canvas');
+      const s = Math.min(1, 1200 / Math.max(img.width, img.height)), cv = document.createElement('canvas');
       cv.width = Math.round(img.width * s); cv.height = Math.round(img.height * s);
       cv.getContext('2d').drawImage(img, 0, 0, cv.width, cv.height); URL.revokeObjectURL(url);
-      try { localStorage.setItem(LS.bgimg, cv.toDataURL('image/jpeg', 0.78)); upd({ bg: 'image' }); render(); }
+      try { upd({ bg: 'image', image: cv.toDataURL('image/jpeg', 0.72) }); render(); }
       catch { toast('Das Bild ist zu groß für den Gerätespeicher. Nimm ein kleineres.'); }
     };
     img.onerror = () => toast('Das Bild konnte nicht gelesen werden.');
     img.src = url;
   };
-  const fd = $('#lk-imgdel', el); if (fd) fd.onclick = () => { localStorage.removeItem(LS.bgimg); upd({ bg: 'neutral' }); render(); };
+  const fd = $('#lk-imgdel', el); if (fd) fd.onclick = () => { localStorage.removeItem(LS.bgimg); upd({ bg: 'neutral', image: '' }); render(); };
 }
 
 // ───────────────────────── Start ─────────────────────────
