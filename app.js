@@ -39,7 +39,7 @@ function toast(msg) {
 
 // ───────────────────────── Daten ─────────────────────────
 const LS = { data: 'fin.data.v1', cid: 'fin.clientId', fileId: 'fin.fileId', theme: 'fin.theme', connected: 'fin.connected', dirty: 'fin.dirty', lastSync: 'fin.lastSync', look: 'fin.look', bgimg: 'fin.bgimg' };
-const COLLS = ['categories', 'accounts', 'tags', 'transactions', 'recurring', 'carry', 'goals', 'deposits', 'prefs'];
+const COLLS = ['categories', 'accounts', 'tags', 'transactions', 'recurring', 'carry', 'goals', 'deposits', 'prefs', 'receipts'];
 const FILE_NAME = 'Finanzen-Daten.json';
 const FOLDER_NAME = 'Haushaltsbuch';
 
@@ -80,7 +80,7 @@ function seed() {
   return {
     categories,
     accounts: [['bar', 'Bar'], ['ec', 'EC-Karte'], ['kredit', 'Kreditkarte'], ['ueb', 'Überweisung/Lastschrift']].map(([id, name]) => ({ id: 'a-' + id, name, updatedAt: 1 })),
-    tags: [], transactions: [], recurring: [], carry: [], goals: [], deposits: [], prefs: []
+    tags: [], transactions: [], recurring: [], carry: [], goals: [], deposits: [], prefs: [], receipts: []
   };
 }
 let db = loadLocal();
@@ -245,6 +245,8 @@ function openEntry(kind, item) {
   const title = isRec ? (item ? 'Vorlage bearbeiten' : 'Neue wiederkehrende Buchung') : (item ? 'Buchung bearbeiten' : 'Neue Buchung');
   dlg.innerHTML = `<form id="ef" autocomplete="off">
     <h2>${title}</h2>
+    ${!item && !isRec ? '<button type="button" class="btn sm" id="escan" style="margin-top:6px">Beleg fotografieren</button>' : ''}
+    ${item?.receiptId && byId('receipts', item.receiptId) && !byId('receipts', item.receiptId).deleted ? '<button type="button" class="btn sm" id="eview" style="margin-top:6px">Beleg ansehen</button>' : ''}
     <div class="seg exp-inc" style="margin-top:8px"><button type="button" data-t="expense">Ausgabe</button><button type="button" data-t="income">Einnahme</button>${isRec ? '' : '<button type="button" data-t="transfer">Umbuchung</button>'}</div>
     <label>Betrag (€)<input name="amount" inputmode="decimal" placeholder="0,00" value="${e.amount ? fmtAmt(e.amount) : ''}"></label>
     <label>${isRec ? 'Nächste Fälligkeit' : 'Datum'}<input type="date" name="date" value="${esc(e.date)}"></label>
@@ -310,6 +312,8 @@ function openEntry(kind, item) {
   };
   f.newtag.onkeydown = ev => { if (ev.key === 'Enter') { ev.preventDefault(); $('#addtag', dlg).click(); } };
   $('#ecancel', dlg).onclick = () => dlg.close();
+  const es = $('#escan', dlg); if (es) es.onclick = () => { dlg.close(); openReceipt(); };
+  const ev2 = $('#eview', dlg); if (ev2) ev2.onclick = () => openReceiptView(item.receiptId);
   if (item) $('#edel', dlg).onclick = async () => {
     if (await confirmDlg(isRec ? 'Diese Vorlage löschen?' : 'Diese Buchung löschen?')) { remove(isRec ? 'recurring' : 'transactions', item.id); dlg.close(); render(); }
   };
@@ -611,7 +615,7 @@ function txRow(t) {
   const c = cat(t.categoryId), s = t.subId ? cat(t.subId) : null, a = t.accountId ? byId('accounts', t.accountId) : null;
   const tags = (t.tags || []).map(id => byId('tags', id)).filter(Boolean).map(x => '#' + x.name);
   const title = t.note || (s ? s.name : catName(t.categoryId));
-  const sub = [c ? c.name + (s ? ' › ' + s.name : '') : 'Ohne Kategorie', a?.name, ...tags].filter(Boolean).join(' · ');
+  const sub = [c ? c.name + (s ? ' › ' + s.name : '') : 'Ohne Kategorie', a?.name, t.receiptId ? 'Beleg' : '', ...tags].filter(Boolean).join(' · ');
   return `<li class="item" data-id="${t.id}"><span class="dot" style="background:${catColor(t.categoryId)}"></span><div class="grow"><div class="t">${esc(title)}</div><div class="s">${esc(sub)}</div></div><span class="a ${t.type === 'income' ? 'inc' : 'exp'}">${t.type === 'income' ? '+' : '−'}${money(t.amount)}</span></li>`;
 }
 function filteredTx() {
@@ -1306,6 +1310,7 @@ async function sync(interactive = false) {
     localStorage.setItem(LS.lastSync, String(now()));
     lastBeat = now();
     syncing = false; setStatus('ok');
+    uploadPendingPhotos();
   } catch (e) {
     syncing = false;
     if (e.needLogin) setStatus('need', e.message);
@@ -1438,6 +1443,372 @@ function bindLook(el) {
     img.src = url;
   };
   const fd = $('#lk-imgdel', el); if (fd) fd.onclick = () => { localStorage.removeItem(LS.bgimg); upd({ bg: 'neutral', image: '' }); render(); };
+}
+
+// ───────────────────────── Belege: Foto, Texterkennung, Aufteilung ─────────────────────────
+// Das Foto bleibt im Gerätespeicher (IndexedDB) und wird, wenn Google Drive verbunden ist, zusätzlich in den Drive-Ordner gelegt.
+const photoDB = (() => {
+  let p;
+  const open = () => p || (p = new Promise((res, rej) => {
+    const r = indexedDB.open('hb-photos', 1);
+    r.onupgradeneeded = () => r.result.createObjectStore('p');
+    r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error);
+  }));
+  const run = async (mode, fn) => {
+    const d = await open();
+    return new Promise((res, rej) => { const t = d.transaction('p', mode), rq = fn(t.objectStore('p')); t.oncomplete = () => res(rq && rq.result); t.onerror = t.onabort = () => rej(t.error); });
+  };
+  return { get: id => run('readonly', s => s.get(id)), put: (id, b) => run('readwrite', s => s.put(b, id)), del: id => run('readwrite', s => s.delete(id)) };
+})();
+
+// ── Texterkennung (Tesseract läuft komplett im Browser, die Dateien liegen im Ordner vendor/tesseract) ──
+let ocrWorker = null, ocrProgress = null;
+const loadScript = src => new Promise((res, rej) => { const s = document.createElement('script'); s.src = src; s.onload = res; s.onerror = () => rej(new Error('Datei fehlt: ' + src)); document.head.appendChild(s); });
+async function getOcr() {
+  if (ocrWorker) return ocrWorker;
+  if (!window.Tesseract) await loadScript('vendor/tesseract/tesseract.min.js');
+  const dir = new URL('vendor/tesseract/', location.href).href;
+  const w = await Tesseract.createWorker('deu', 1, {
+    workerPath: dir + 'worker.min.js', corePath: dir, langPath: dir, gzip: false, workerBlobURL: false,
+    logger: m => ocrProgress && ocrProgress(m)
+  });
+  await w.setParameters({ preserve_interword_spaces: '1', tessedit_pageseg_mode: '4' });
+  return (ocrWorker = w);
+}
+
+// Foto drehen, zuschneiden, verkleinern; optional Schwarz-Weiß nach lokalem Schwellwert (hilft bei Thermopapier und Schatten).
+function buildCanvas(img, rot, crop, enhance, maxSide) {
+  const sw = rot % 180 ? img.naturalHeight : img.naturalWidth, sh = rot % 180 ? img.naturalWidth : img.naturalHeight;
+  const sc = Math.min(1, maxSide / Math.max(sw, sh));
+  const full = document.createElement('canvas'); full.width = Math.round(sw * sc); full.height = Math.round(sh * sc);
+  const x = full.getContext('2d'); x.translate(full.width / 2, full.height / 2); x.rotate(rot * Math.PI / 180);
+  const dw = (rot % 180 ? full.height : full.width), dh = (rot % 180 ? full.width : full.height);
+  x.drawImage(img, -dw / 2, -dh / 2, dw, dh);
+  const cx = Math.round(full.width * crop.l), cy = Math.round(full.height * crop.t);
+  const cw = Math.max(20, Math.round(full.width * (1 - crop.l - crop.r))), ch = Math.max(20, Math.round(full.height * (1 - crop.t - crop.b)));
+  const out = document.createElement('canvas'); out.width = cw; out.height = ch;
+  out.getContext('2d').drawImage(full, cx, cy, cw, ch, 0, 0, cw, ch);
+  if (enhance) enhanceCanvas(out);
+  return out;
+}
+function enhanceCanvas(cv) {
+  const w = cv.width, h = cv.height, ctx = cv.getContext('2d'), im = ctx.getImageData(0, 0, w, h), d = im.data;
+  const g = new Uint8ClampedArray(w * h);
+  for (let i = 0, j = 0; i < d.length; i += 4, j++) g[j] = (d[i] * 299 + d[i + 1] * 587 + d[i + 2] * 114) / 1000;
+  const W = w + 1, I = new Float64Array(W * (h + 1));
+  for (let y = 0; y < h; y++) { let row = 0; for (let x = 0; x < w; x++) { row += g[y * w + x]; I[(y + 1) * W + x + 1] = I[y * W + x + 1] + row; } }
+  const r = Math.max(10, Math.round(Math.min(w, h) / 20));
+  for (let y = 0; y < h; y++) {
+    const y0 = Math.max(0, y - r), y1 = Math.min(h, y + r + 1);
+    for (let x = 0; x < w; x++) {
+      const x0 = Math.max(0, x - r), x1 = Math.min(w, x + r + 1);
+      const mean = (I[y1 * W + x1] - I[y0 * W + x1] - I[y1 * W + x0] + I[y0 * W + x0]) / ((x1 - x0) * (y1 - y0));
+      const v = g[y * w + x] < mean * 0.9 ? 0 : 255, k = (y * w + x) * 4;
+      d[k] = d[k + 1] = d[k + 2] = v; d[k + 3] = 255;
+    }
+  }
+  ctx.putImageData(im, 0, 0);
+}
+const canvasBlob = (cv, q = 0.8) => new Promise(res => cv.toBlob(res, 'image/jpeg', q));
+
+// ── Auswertung des erkannten Textes ──
+// [Suchmuster, Anzeigename, Art, nur im Kopf des Bons suchen (mehrdeutige Namen)]
+const BRANDS = [
+  [/\brewe\b/i, 'REWE', 'food'], [/edeka/i, 'Edeka', 'food'], [/\baldi\b/i, 'Aldi', 'food'], [/\blidl\b/i, 'Lidl', 'food'], [/kaufland/i, 'Kaufland', 'food'],
+  [/\bpenny\b/i, 'Penny', 'food'], [/\bnetto\b/i, 'Netto', 'food', 1], [/\bnorma\b/i, 'Norma', 'food', 1], [/tegut/i, 'tegut', 'food'], [/marktkauf/i, 'Marktkauf', 'food'],
+  [/\breal\b/i, 'real', 'food', 1], [/famila/i, 'Famila', 'food'], [/alnatura/i, 'Alnatura', 'food'], [/denn.?s\s*bio/i, "Denn's Biomarkt", 'food'],
+  [/b[aä]cker|backhaus|backshop|b[aä]ckerei/i, 'Bäckerei', 'bakery', 1],
+  [/\bdm\b|dm-drogerie/i, 'dm', 'drug', 1], [/rossmann/i, 'Rossmann', 'drug'], [/m[uü]ller\b/i, 'Müller', 'drug', 1],
+  [/\bshell\b/i, 'Shell', 'fuel', 1], [/\baral\b/i, 'Aral', 'fuel', 1], [/\besso\b/i, 'Esso', 'fuel', 1], [/\bjet\b/i, 'JET', 'fuel', 1], [/\bhem\b/i, 'HEM', 'fuel', 1],
+  [/\bagip\b|\bomv\b/i, 'Tankstelle', 'fuel', 1], [/tankstelle/i, 'Tankstelle', 'fuel'],
+  [/mc\s?donald/i, "McDonald's", 'eat'], [/burger\s?king/i, 'Burger King', 'eat'], [/starbucks/i, 'Starbucks', 'eat'], [/subway/i, 'Subway', 'eat'], [/\bkfc\b/i, 'KFC', 'eat'],
+  [/restaurant|pizzeria|gastst[aä]tte|imbiss|d[oö]ner|bistro|caf[eé]\b/i, 'Restaurant', 'eat', 1],
+  [/apotheke/i, 'Apotheke', 'health'],
+  [/\bobi\b/i, 'OBI', 'hardware', 1], [/hornbach/i, 'Hornbach', 'hardware'], [/bauhaus/i, 'Bauhaus', 'hardware'], [/toom\b/i, 'toom', 'hardware', 1], [/hagebau/i, 'hagebau', 'hardware'], [/\bikea\b/i, 'IKEA', 'hardware'],
+  [/h\s?&\s?m\b|\bc\s?&\s?a\b/i, 'Kleidung', 'clothes', 1], [/primark|takko|\bkik\b|deichmann|zalando/i, 'Kleidung', 'clothes', 1],
+  [/decathlon|kino|cinemaxx|cinestar/i, 'Freizeit', 'leisure', 1], [/media\s?markt|saturn|amazon|tedi|action\b|woolworth/i, 'Einkauf', 'shop', 1]
+];
+const KIND_CATS = { // Art → mögliche Kategorienamen (der Reihe nach) und Unterkategorie
+  food: [[/lebensmittel/i], /supermarkt/i], bakery: [[/lebensmittel/i], /b[aä]cker/i], drug: [[/drogerie|k[oö]rperpflege/i, /haushalt/i, /sonstiges/i]],
+  fuel: [[/auto|mobil/i], /tanken/i], eat: [[/essen au[sß]er haus|restaurant|gastro/i]], health: [[/gesundheit/i], /apotheke/i],
+  hardware: [[/haus|garten|bau/i, /wohnen/i, /sonstiges/i]], clothes: [[/kleidung/i]], leisure: [[/freizeit/i]], shop: [[/sonstiges/i]]
+};
+function catForKind(kind) {
+  const spec = KIND_CATS[kind]; if (!spec) return null;
+  const tops = topCats('expense');
+  for (const re of spec[0]) { const c = tops.find(t => re.test(t.name)); if (c) return { cat: c.id, sub: spec[1] ? (subCats(c.id).find(s => spec[1].test(s.name))?.id || '') : '' }; }
+  return null;
+}
+const AMT = /(\d{1,3}(?:\.\d{3})+|\d+)[,.]\s?(\d{2})(?![\d]|[.,]\d|\s?%)/g;
+function amountsIn(line) {
+  const s = line.replace(/(\d)[Oo]/g, (m, a) => a + '0').replace(/[Oo](\d)/g, (m, a) => '0' + a).replace(/(\d)[Il|]/g, (m, a) => a + '1').replace(/[Il|](\d)/g, (m, a) => '1' + a);
+  const out = []; let m; AMT.lastIndex = 0;
+  while ((m = AMT.exec(s))) {
+    const prev = m.index > 0 ? s[m.index - 1] : ' ';
+    if (/[\d.,]/.test(prev)) continue;
+    const c = Math.round(Number(m[1].replace(/\./g, '') + '.' + m[2]) * 100);
+    if (c > 0 && c < 10000000) out.push(c);
+  }
+  return out;
+}
+function parseReceiptDate(text) {
+  const re = /(?:^|[^\d])(\d{1,2})\s?[.\-/]\s?(\d{1,2})\s?[.\-/]\s?(20\d{2}|\d{2})(?!\d)/g, iso = /(20\d{2})-(\d{2})-(\d{2})/;
+  const ok = (y, mo, d) => { const dt = new Date(y, mo - 1, d); return dt.getFullYear() === y && dt.getMonth() === mo - 1 && dt.getDate() === d && y >= 2000 && ymd(dt) <= ymd(new Date(Date.now() + 86400000)); };
+  let m; const t = text;
+  const mi = iso.exec(t); if (mi && ok(+mi[1], +mi[2], +mi[3])) return `${mi[1]}-${mi[2]}-${mi[3]}`;
+  while ((m = re.exec(t))) {
+    let y = +m[3]; if (y < 100) y += 2000;
+    if (ok(y, +m[2], +m[1])) return `${y}-${pad(+m[2])}-${pad(+m[1])}`;
+  }
+  return '';
+}
+function parseReceipt(text) {
+  const lines = text.split(/\r?\n/).map(l => l.replace(/\s+/g, ' ').trim()).filter(Boolean);
+  const res = { date: parseReceiptDate(text), total: 0, shop: '', kind: '', payment: '', lines };
+  // Summe: Zeilen mit Schlüsselwort, nach Zuverlässigkeit geordnet
+  const skip = /zwischen|netto|mwst|ust\b|steuer|r[uü]ck(geld)?|gegeben|wechsel|pfand|rabatt|ersparnis|punkte|bonus/i;
+  const tiers = [/zu\s*zahlen|zahlbetrag|endbetrag|endsumme|gesamtbetrag|gesamtsumme|summe\s*eur|total\s*eur|betrag\s*eur/i, /\b(summe|gesamt|total|betrag|brutto)\b/i,
+    /girocard|ec[- ]?karte|ec[- ]?cash|kartenzahlung|maestro|visa|mastercard|debit|kreditkarte|kontaktlos/i];
+  for (const re of tiers) {
+    const c = lines.filter(l => re.test(l) && !skip.test(l)).flatMap(amountsIn);
+    if (c.length) { res.total = Math.max(...c); break; }
+  }
+  if (!res.total) { const c = lines.filter(l => !skip.test(l)).flatMap(amountsIn); if (c.length) res.total = Math.max(...c); }
+  // Shop: bekannte Namen im Kopf, sonst eindeutige Namen im ganzen Text, sonst erste sinnvolle Zeile
+  const head = lines.slice(0, 8).join('\n');
+  let br = BRANDS.find(b => b[0].test(head)) || BRANDS.find(b => !b[3] && b[0].test(text));
+  const guess = () => {
+    const good = lines.slice(0, 6).find(l => /[A-Za-zÄÖÜäöüß]{3,}/.test(l) && !/\d{4,}|tel|fax|www|@|kassenbon|bon\b|rechnung|datum|\bstr\b|stra(ß|ss)e/i.test(l) && (l.match(/[A-Za-zÄÖÜäöüß]/g) || []).length >= l.replace(/\s/g, '').length * 0.6);
+    let s = good ? good.replace(/[^A-Za-zÄÖÜäöüß0-9&'.\- ]/g, '').trim().slice(0, 40).replace(/^[\W_]+|[\W_]+$/g, '') : '';
+    if (s && s === s.toUpperCase() && s.length > 3) s = s.toLowerCase().replace(/(^|[\s\-])(\S)/g, (m, a, b) => a + b.toUpperCase());
+    return s;
+  };
+  if (br) { res.kind = br[2]; res.shop = ['Bäckerei', 'Restaurant', 'Tankstelle', 'Kleidung', 'Freizeit', 'Einkauf'].includes(br[1]) ? (guess() || br[1]) : br[1]; }
+  else res.shop = guess();
+  // Bezahlart
+  const low = text.toLowerCase();
+  if (/paypal/.test(low)) res.payment = 'paypal';
+  else if (/visa|mastercard|master card|kreditkarte|amex|american express/.test(low)) res.payment = 'credit';
+  else if (/girocard|ec[- ]?karte|ec[- ]?cash|maestro|debit|kartenzahlung|kontaktlos|contactless|\bkarte\b|\bec\b/.test(low)) res.payment = 'card';
+  else if (/\bbar\b|bargeld|r[uü]ckgeld|gegeben|wechselgeld/.test(low)) res.payment = 'cash';
+  return res;
+}
+// Zwei Durchgänge (Foto unverändert und Schwarz-Weiß) vergleichen: Was beide lesen, gilt; bei Streit zählt der Betrag, der im Text öfter vorkommt.
+function mergeParsed(ps) {
+  const res = { ...ps[0], conflicts: [] };
+  if (ps.length < 2) return res;
+  const [p0, p1] = ps;
+  if (p0.total && p1.total && p0.total !== p1.total) {
+    const cnt = v => ps.reduce((n, p) => n + p.lines.flatMap(amountsIn).filter(x => x === v).length, 0);
+    res.total = cnt(p1.total) > cnt(p0.total) ? p1.total : p0.total; res.conflicts.push('Summe');
+  } else res.total = p0.total || p1.total;
+  if (p0.date && p1.date && p0.date !== p1.date) res.conflicts.push('Datum');
+  res.date = p0.date || p1.date;
+  const withKind = ps.find(p => p.kind); if (withKind) { res.shop = withKind.shop; res.kind = withKind.kind; } else res.shop = p0.shop || p1.shop;
+  res.payment = p0.payment || p1.payment;
+  return res;
+}
+function accountForPayment(p) {
+  const rx = { cash: /\bbar|bargeld|kasse|geldbeutel/i, card: /\bec\b|giro|debit|karte|konto/i, credit: /kredit|visa|master/i, paypal: /paypal/i }[p];
+  return rx ? (act('accounts').find(a => rx.test(a.name))?.id || '') : '';
+}
+// Bekannte Shops aus früheren Buchungen: gleiche Kategorie wie beim letzten Einkauf dort.
+function historyFor(shop) {
+  const s = (shop || '').trim().toLowerCase(); if (s.length < 3) return null;
+  let best = null;
+  for (const [k, t] of noteIndex()) if (t.type === 'expense' && topCats('expense').some(c => c.id === t.categoryId) && (k === s || (k.length >= 3 && (k.includes(s) || s.includes(k))))) { if (!best || t.date > best.date) best = t; }
+  return best;
+}
+
+// ── Dialog: Beleg erfassen ──
+function openReceipt() {
+  let img = null, rot = 0, enhance = true, scanned = false, saving = false;
+  const crop = { t: 0, b: 0, l: 0, r: 0 };
+  const R = { parts: [{ cat: '', sub: '', amt: 0 }] };
+  const notes = [...noteIndex().values()].sort((a, b) => b.date.localeCompare(a.date)).slice(0, 300).map(t => t.note);
+  dlg.innerHTML = `<form id="rf" autocomplete="off"><h2>Beleg erfassen</h2>
+    <div id="rpick"><p class="muted small" style="margin:6px 0 12px">Fotografiere den Kassenbon. Datum, Summe, Shop, Zahlart und Kategorie werden gelesen, du kannst alles ändern. Das Foto bleibt auf deinem Gerät und in deinem Google Drive.</p>
+      <div class="actions" style="justify-content:flex-start;gap:8px;flex-wrap:wrap"><label class="btn primary" style="margin:0">Foto aufnehmen<input type="file" accept="image/*" capture="environment" id="rcam" hidden></label>
+      <label class="btn" style="margin:0">Aus Galerie wählen<input type="file" accept="image/*" id="rgal" hidden></label></div></div>
+    <details id="rdet" hidden open><summary>Foto anpassen und lesen</summary>
+      <canvas id="rcv" class="rcanvas"></canvas>
+      <div class="rtools"><button type="button" class="btn sm" data-rot="-90">↺ Links drehen</button><button type="button" class="btn sm" data-rot="90">↻ Rechts drehen</button>
+        <label class="rchk"><input type="checkbox" id="renh" checked> Zweiter Durchgang mit Schwarz-Weiß (genauer, dauert länger)</label></div>
+      <div class="rcrop"><label>Oben<input type="range" min="0" max="40" value="0" data-c="t"></label><label>Unten<input type="range" min="0" max="40" value="0" data-c="b"></label>
+        <label>Links<input type="range" min="0" max="40" value="0" data-c="l"></label><label>Rechts<input type="range" min="0" max="40" value="0" data-c="r"></label></div>
+      <div class="actions" style="justify-content:flex-start;gap:8px;flex-wrap:wrap"><button type="button" class="btn primary" id="rscan">Beleg lesen</button><button type="button" class="btn" id="rskip">Ohne Erkennung ausfüllen</button></div>
+      <div class="rprog" id="rprog" hidden><div><i id="rbar"></i></div><span id="rmsg"></span></div></details>
+    <div id="rform" hidden>
+      <div class="hint" id="rhint"></div>
+      <label data-f="date">Datum<input type="date" name="date"></label>
+      <label data-f="shop">Shop / Notiz<input name="shop" list="rnotes" placeholder="z. B. REWE"></label><datalist id="rnotes">${notes.map(n => `<option value="${esc(n)}"></option>`).join('')}</datalist>
+      <label data-f="total">Gesamtsumme (€)<input name="total" inputmode="decimal" placeholder="0,00"></label>
+      <label data-f="acc">Konto / Zahlungsart<select name="acc"></select></label>
+      <label style="margin-bottom:0">Aufteilung auf Kategorien</label>
+      <div id="rparts"></div><button type="button" class="btn sm" id="radd" style="margin-top:6px">+ Weitere Kategorie</button>
+      <details style="margin-top:12px" id="rraw"><summary class="muted small">Erkannter Text anzeigen</summary><pre class="rraw" id="rrawtxt"></pre></details></div>
+    <div class="err" id="rerr"></div>
+    <div class="actions"><button type="button" class="btn" id="rcancel">Abbrechen</button><button class="btn primary" id="rsave" hidden>Speichern</button></div></form>`;
+  const f = $('#rf', dlg), cv = $('#rcv', dlg);
+  f.acc.innerHTML = '<option value="">– kein Konto –</option>' + act('accounts').map(a => `<option value="${a.id}">${esc(a.name)}</option>`).join('');
+  const err = m => { $('#rerr', dlg).textContent = m || ''; };
+  const catOpts = sel => '<option value="">– Kategorie wählen –</option>' + topCats('expense').map(c => `<option value="${c.id}" ${c.id === sel ? 'selected' : ''}>${esc(c.name)}</option>`).join('');
+  const subOpts = (cat, sel) => { const s = cat ? subCats(cat) : []; return '<option value="">– keine Unterkategorie –</option>' + s.map(c => `<option value="${c.id}" ${c.id === sel ? 'selected' : ''}>${esc(c.name)}</option>`).join(''); };
+  const totalC = () => { const v = parseAmount(f.total.value); return Number.isFinite(v) ? v : 0; };
+  const updateRest = () => {
+    const rest = totalC() - R.parts.slice(1).reduce((s, p) => s + (p.amt || 0), 0); R.parts[0].amt = rest;
+    const o = $('.prest', dlg); if (o) { o.textContent = R.parts.length > 1 ? `Rest: ${money(rest)}` : money(rest); o.classList.toggle('bad', R.parts.length > 1 && rest <= 0); }
+  };
+  const renderParts = () => {
+    $('#rparts', dlg).innerHTML = R.parts.map((p, i) => `<div class="part" data-i="${i}"><div class="pc"><select class="pcat">${catOpts(p.cat)}</select><select class="psub">${subOpts(p.cat, p.sub)}</select></div>
+      <div class="pa">${i === 0 ? '<output class="prest"></output>' : `<input class="pamt" inputmode="decimal" placeholder="0,00" value="${p.amt ? fmtAmt(p.amt) : ''}"><button type="button" class="btn sm pdel" aria-label="Zeile entfernen">✕</button>`}</div></div>`).join('');
+    updateRest();
+  };
+  $('#rparts', dlg).onchange = e => {
+    const row = e.target.closest('.part'); if (!row) return; const p = R.parts[+row.dataset.i];
+    if (e.target.classList.contains('pcat')) { p.cat = e.target.value; p.sub = ''; $('.psub', row).innerHTML = subOpts(p.cat, ''); } else if (e.target.classList.contains('psub')) p.sub = e.target.value;
+  };
+  $('#rparts', dlg).oninput = e => { if (!e.target.classList.contains('pamt')) return; const v = parseAmount(e.target.value); R.parts[+e.target.closest('.part').dataset.i].amt = Number.isFinite(v) ? v : 0; updateRest(); };
+  $('#rparts', dlg).onclick = e => { const b = e.target.closest('.pdel'); if (!b) return; R.parts.splice(+b.closest('.part').dataset.i, 1); renderParts(); };
+  $('#radd', dlg).onclick = () => { R.parts.push({ cat: '', sub: '', amt: 0 }); renderParts(); $$('.pamt', dlg).pop()?.focus(); };
+  f.total.oninput = updateRest;
+  const showForm = () => { $('#rform', dlg).hidden = false; $('#rsave', dlg).hidden = false; if (!$('#rparts', dlg).children.length) renderParts(); };
+  const mark = (name, ok) => { $(`[data-f="${name}"]`, dlg).classList.toggle('warnfield', !ok); };
+  const draw = () => {
+    if (!img) return;
+    const full = buildCanvas(img, rot, { t: 0, b: 0, l: 0, r: 0 }, false, 700); cv.width = full.width; cv.height = full.height;
+    const x = cv.getContext('2d'); x.drawImage(full, 0, 0);
+    x.fillStyle = 'rgba(0,0,0,.55)'; const L = cv.width * crop.l, T = cv.height * crop.t, Rr = cv.width * (1 - crop.r), B = cv.height * (1 - crop.b);
+    x.fillRect(0, 0, cv.width, T); x.fillRect(0, B, cv.width, cv.height - B); x.fillRect(0, T, L, B - T); x.fillRect(Rr, T, cv.width - Rr, B - T);
+    x.strokeStyle = '#fff'; x.lineWidth = 2; x.strokeRect(L, T, Rr - L, B - T);
+  };
+  const loadPhoto = file => {
+    if (!file) return; err('');
+    const url = URL.createObjectURL(file), im = new Image();
+    im.onload = () => { img = im; rot = 0; Object.assign(crop, { t: 0, b: 0, l: 0, r: 0 }); $$('[data-c]', dlg).forEach(s => s.value = 0); $('#rpick', dlg).hidden = true; $('#rdet', dlg).hidden = false; $('#rdet', dlg).open = true; scanned = false; draw(); };
+    im.onerror = () => err('Das Bild konnte nicht gelesen werden.');
+    im.src = url;
+  };
+  $('#rcam', dlg).onchange = e => loadPhoto(e.target.files[0]); $('#rgal', dlg).onchange = e => loadPhoto(e.target.files[0]);
+  $$('[data-rot]', dlg).forEach(b => b.onclick = () => { rot = (rot + +b.dataset.rot + 360) % 360; draw(); });
+  $$('[data-c]', dlg).forEach(s => s.oninput = () => {
+    crop[s.dataset.c] = +s.value / 100;
+    if (crop.t + crop.b > .8) crop[s.dataset.c] = Math.max(0, .8 - (s.dataset.c === 't' ? crop.b : crop.t)); if (crop.l + crop.r > .8) crop[s.dataset.c] = Math.max(0, .8 - (s.dataset.c === 'l' ? crop.r : crop.l));
+    draw();
+  });
+  $('#renh', dlg).onchange = e => { enhance = e.target.checked; };
+  $('#rcancel', dlg).onclick = () => dlg.close();
+  $('#rskip', dlg).onclick = () => { f.date.value = f.date.value || today(); showForm(); $('#rhint', dlg).textContent = 'Bitte die Felder selbst ausfüllen.'; $('#rdet', dlg).open = false; };
+  const fill = (res, text) => {
+    f.date.value = res.date || today(); f.shop.value = res.shop; f.total.value = res.total ? fmtAmt(res.total) : '';
+    const hist = historyFor(res.shop), kindCat = hist ? null : catForKind(res.kind);
+    const pick = hist ? { cat: hist.categoryId && cat(hist.categoryId)?.parentId ? cat(hist.categoryId).parentId : hist.categoryId, sub: hist.subId || '' } : kindCat;
+    if (hist && cat(hist.categoryId)?.parentId) pick.sub = hist.categoryId;
+    R.parts = [{ cat: pick?.cat || '', sub: pick?.sub || '', amt: 0 }];
+    f.acc.value = accountForPayment(res.payment) || (hist?.accountId && byId('accounts', hist.accountId) ? hist.accountId : '');
+    $('#rrawtxt', dlg).textContent = text.trim() || '(nichts erkannt)';
+    renderParts(); showForm();
+    const conf = res.conflicts || [];
+    mark('date', !!res.date && !conf.includes('Datum')); mark('shop', !!res.shop); mark('total', !!res.total && !conf.includes('Summe')); mark('acc', !!f.acc.value);
+    const miss = [(!res.date || conf.includes('Datum')) && 'Datum', !res.shop && 'Shop', (!res.total || conf.includes('Summe')) && 'Summe', !pick && 'Kategorie', !f.acc.value && 'Zahlart'].filter(Boolean);
+    $('#rhint', dlg).textContent = text.trim().length < 25 ? 'Es wurde kaum Text erkannt. Dreh das Foto, schneide den Bon zu oder probiere den zweiten Durchgang an/aus.'
+      : miss.length ? `Nicht sicher erkannt (gelb markiert): ${miss.join(', ')}. Bitte prüfen.` : `Erkannt${hist ? ' (Kategorie aus deinem letzten Einkauf dort)' : ''}. Bitte kurz prüfen, bevor du speicherst.`;
+    if (!pick) mark('acc', !!f.acc.value);
+  };
+  $('#rscan', dlg).onclick = async () => {
+    if (!img) return; err(''); const btn = $('#rscan', dlg); btn.disabled = true; $('#rskip', dlg).disabled = true;
+    const prog = $('#rprog', dlg), bar = $('#rbar', dlg), msg = $('#rmsg', dlg); prog.hidden = false; bar.style.width = '4%'; msg.textContent = 'Texterkennung wird geladen (beim ersten Mal ca. 5 MB) …';
+    let pass = 0, passes = 1;
+    ocrProgress = m => {
+      if (m.status === 'recognizing text') { bar.style.width = (10 + ((pass + m.progress) / passes) * 90) + '%'; msg.textContent = passes > 1 ? `Beleg wird gelesen (Durchgang ${pass + 1} von ${passes}) …` : 'Beleg wird gelesen …'; }
+      else if (/loading|initializ/.test(m.status || '')) { bar.style.width = Math.max(parseFloat(bar.style.width) || 0, 5 + (m.progress || 0) * 5) + '%'; msg.textContent = 'Texterkennung wird vorbereitet …'; }
+    };
+    try {
+      const w = await getOcr();
+      const canvases = [buildCanvas(img, rot, crop, false, 2200)]; if (enhance) canvases.push(buildCanvas(img, rot, crop, true, 2200));
+      passes = canvases.length; const texts = [];
+      for (pass = 0; pass < passes; pass++) texts.push((await w.recognize(canvases[pass])).data.text || '');
+      fill(mergeParsed(texts.map(parseReceipt)), texts.length > 1 ? `${texts[0]}\n\n— zweiter Durchgang (Schwarz-Weiß) —\n\n${texts[1]}` : texts[0]);
+      scanned = true; $('#rdet', dlg).open = false;
+    } catch (ex) { err('Die Erkennung ist fehlgeschlagen: ' + (ex.message || ex) + ' Du kannst die Felder auch von Hand ausfüllen.'); }
+    ocrProgress = null; prog.hidden = true; btn.disabled = false; $('#rskip', dlg).disabled = false;
+  };
+  f.onsubmit = async ev => {
+    ev.preventDefault(); if (saving) return; err('');
+    const total = parseAmount(f.total.value);
+    if (!f.date.value) return err('Bitte ein Datum wählen.');
+    if (!(total > 0)) return err('Bitte eine Gesamtsumme größer 0 eingeben, z. B. 23,45.');
+    updateRest();
+    if (R.parts.some(p => !p.cat)) return err('Bitte für jede Zeile der Aufteilung eine Kategorie wählen.');
+    if (R.parts.slice(1).some(p => !(p.amt > 0))) return err('Bitte bei jeder weiteren Kategorie einen Betrag eingeben.');
+    if (!(R.parts[0].amt > 0)) return err(R.parts.length > 1 ? 'Die weiteren Beträge sind zusammen so groß wie die Summe oder größer. Für die erste Kategorie bleibt nichts übrig.' : 'Bitte die Summe prüfen.');
+    saving = true; $('#rsave', dlg).disabled = true;
+    const rid = uid(), shop = f.shop.value.trim();
+    let hasPhoto = false;
+    if (img) { try { await photoDB.put(rid, await canvasBlob(buildCanvas(img, rot, crop, false, 1600))); hasPhoto = true; } catch { toast('Das Foto konnte nicht gespeichert werden, die Buchung schon.'); } }
+    upsert('receipts', { id: rid, date: f.date.value, shop, total, accountId: f.acc.value || '', hasPhoto, driveId: '', deleted: false });
+    let last = null;
+    for (const p of R.parts) {
+      last = { id: uid(), deleted: false, type: 'expense', amount: p.amt, date: f.date.value, categoryId: p.cat, subId: p.sub || '', accountId: f.acc.value || '', toAccountId: '', tags: [], note: shop, receiptId: rid };
+      upsert('transactions', last);
+    }
+    dlg.close(); render(); toast(R.parts.length > 1 ? `Beleg gespeichert, ${R.parts.length} Buchungen angelegt.` : 'Beleg gespeichert.');
+    if (hasPhoto) uploadPendingPhotos();
+  };
+  dlg.showModal();
+}
+
+// ── Fotos in Google Drive ──
+let uploadingPhotos = false;
+async function driveUploadPhoto(blob, name) {
+  let parents; try { parents = [await getFolder()]; } catch { parents = undefined; }
+  const b = 'bel' + uid();
+  const body = new Blob([`--${b}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify({ name, mimeType: 'image/jpeg', parents })}\r\n--${b}\r\nContent-Type: image/jpeg\r\n\r\n`, blob, `\r\n--${b}--`]);
+  const r = await gfetch('https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id', { method: 'POST', headers: { 'Content-Type': 'multipart/related; boundary=' + b }, body });
+  return (await r.json()).id;
+}
+async function uploadPendingPhotos() {
+  if (uploadingPhotos || localStorage.getItem(LS.connected) !== '1' || !navigator.onLine) return;
+  uploadingPhotos = true;
+  try {
+    for (const r0 of act('receipts').filter(r => r.hasPhoto && !r.driveId)) {
+      const blob = await photoDB.get(r0.id).catch(() => null); if (!blob) continue;
+      const id = await driveUploadPhoto(blob, `Beleg ${r0.date} ${(r0.shop || 'ohne Shop').replace(/[\\/:*?"<>|]/g, '')} ${r0.id.slice(0, 6)}.jpg`);
+      const r = byId('receipts', r0.id); if (r && !r.deleted) upsert('receipts', { ...r, driveId: id });
+    }
+  } catch { /* beim nächsten Abgleich erneut */ }
+  uploadingPhotos = false;
+}
+async function receiptPhoto(r) {
+  let b = await photoDB.get(r.id).catch(() => null); if (b) return b;
+  if (!r.driveId) return null;
+  const res = await gfetch(`https://www.googleapis.com/drive/v3/files/${r.driveId}?alt=media`);
+  b = await res.blob(); photoDB.put(r.id, b).catch(() => { }); return b;
+}
+async function openReceiptView(id) {
+  const r = byId('receipts', id); if (!r || r.deleted) return;
+  const parts = act('transactions').filter(t => t.receiptId === id);
+  dlg2.innerHTML = `<form><h2>Beleg</h2><div class="small muted" style="margin:4px 0 8px">${esc(r.shop || 'Ohne Shop')} · ${parseIso(r.date).toLocaleDateString('de-DE')} · ${money(r.total)}</div>
+    <div id="rview" class="rview"><span class="muted small">Foto wird geladen …</span></div>
+    <ul class="list" style="margin-top:10px">${parts.map(t => `<li class="item"><span class="dot" style="background:${catColor(t.categoryId)}"></span><div class="grow"><div class="t">${esc(catName(t.categoryId))}${t.subId ? ' › ' + esc(catName(t.subId)) : ''}</div></div><span class="a exp">−${money(t.amount)}</span></li>`).join('')}</ul>
+    <div class="actions"><button type="button" class="btn danger left" id="rvdel">Beleg löschen</button><button type="button" class="btn primary" data-x>Schließen</button></div></form>`;
+  $('[data-x]', dlg2).onclick = () => dlg2.close();
+  let url = '';
+  dlg2.onclose = () => { if (url) URL.revokeObjectURL(url); };
+  $('#rvdel', dlg2).onclick = async () => {
+    dlg2.close(); await new Promise(r2 => setTimeout(r2, 60));
+    if (!await confirmDlg('Foto und Belegeintrag löschen? Das Foto wird auch aus Google Drive entfernt. Die Buchungen bleiben bestehen.')) return;
+    photoDB.del(id).catch(() => { });
+    if (r.driveId) gfetch(`https://www.googleapis.com/drive/v3/files/${r.driveId}`, { method: 'DELETE' }).catch(() => { });
+    for (const t of parts) upsert('transactions', { ...t, receiptId: '' });
+    remove('receipts', id); render(); toast('Beleg gelöscht.');
+  };
+  dlg2.showModal();
+  try {
+    const b = await receiptPhoto(r), box = $('#rview', dlg2); if (!box) return;
+    if (!b) box.innerHTML = '<span class="muted small">Das Foto ist hier noch nicht verfügbar. Es liegt auf dem Gerät, auf dem du es aufgenommen hast, und wird mit Google Drive übertragen.</span>';
+    else { url = URL.createObjectURL(b); box.innerHTML = `<img src="${url}" alt="Beleg">`; }
+  } catch { const box = $('#rview', dlg2); if (box) box.innerHTML = '<span class="muted small">Das Foto konnte nicht geladen werden (offline oder nicht angemeldet).</span>'; }
 }
 
 // ───────────────────────── Start ─────────────────────────

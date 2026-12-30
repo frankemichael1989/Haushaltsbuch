@@ -115,3 +115,16 @@ Die Einstellungen gelten nur für das jeweilige Gerät und werden nicht mit Goog
 **Update 2.5:** Beträge mit Tausenderpunkt ohne Komma werden richtig gelesen: "1.234" sind jetzt 1.234 € statt 1,23 €.
 
 **Update 2.6:** Neue Adressen für Manifest und Icons, damit das App-Symbol nach einer Neuinstallation wieder erscheint. (Zwischenspeicher-Version: finanzen-v12.)
+
+## Belege fotografieren (Version 3.0)
+
+Unter **Buchungen → Plus → "Beleg fotografieren"**:
+1. Foto aufnehmen oder aus der Galerie wählen. Drehen und zuschneiden geht direkt im Dialog.
+2. **Beleg lesen** tippen. Die Texterkennung läuft komplett auf dem Gerät, es werden keine Daten verschickt. Beim ersten Mal lädt die App einmalig ca. 5 MB nach, danach geht es auch offline.
+3. Datum, Shop, Summe, Zahlart und Kategorie werden vorausgefüllt. Gelb markierte Felder sind unsicher. Alles lässt sich ändern.
+4. Mit **+ Weitere Kategorie** teilst du die Summe auf. Der Rest bleibt automatisch bei der ersten Kategorie. Jede Kategorie wird eine eigene Buchung, Budgets und Auswertungen rechnen normal weiter.
+5. Das Foto liegt auf dem Gerät und, wenn Google Drive verbunden ist, im Ordner "Haushaltsbuch". In der Buchung steht **Beleg ansehen**.
+
+Hinweise: Lies die Summe immer kurz gegen. Bei knittrigem Thermopapier oder schiefen Fotos irrt die Erkennung manchmal. Der Shop wird mit deinen früheren Buchungen abgeglichen, dann übernimmt die App die Kategorie vom letzten Einkauf dort.
+
+Die Texterkennung ist die freie Bibliothek Tesseract.js (Apache-2.0) mit den schnellen deutschen Sprachdaten (tessdata_fast). Lizenzen liegen in `vendor/tesseract`. (Zwischenspeicher-Version: finanzen-v13.)
