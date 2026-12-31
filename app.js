@@ -245,7 +245,7 @@ function openEntry(kind, item) {
   const title = isRec ? (item ? 'Vorlage bearbeiten' : 'Neue wiederkehrende Buchung') : (item ? 'Buchung bearbeiten' : 'Neue Buchung');
   dlg.innerHTML = `<form id="ef" autocomplete="off">
     <h2>${title}</h2>
-    ${!item && !isRec ? '<button type="button" class="btn sm" id="escan" style="margin-top:6px">Beleg fotografieren</button>' : ''}
+    ${!item && !isRec ? '<button type="button" class="btn scan" id="escan" style="margin-top:10px">📷 Beleg fotografieren</button>' : ''}
     ${item?.receiptId && byId('receipts', item.receiptId) && !byId('receipts', item.receiptId).deleted ? '<button type="button" class="btn sm" id="eview" style="margin-top:6px">Beleg ansehen</button>' : ''}
     <div class="seg exp-inc" style="margin-top:8px"><button type="button" data-t="expense">Ausgabe</button><button type="button" data-t="income">Einnahme</button>${isRec ? '' : '<button type="button" data-t="transfer">Umbuchung</button>'}</div>
     <label>Betrag (€)<input name="amount" inputmode="decimal" placeholder="0,00" value="${e.amount ? fmtAmt(e.amount) : ''}"></label>
@@ -1362,7 +1362,9 @@ const BG_PRESETS = {
   aurora: ['Aurora', 'radial-gradient(500px 420px at 85% 8%, rgba(90,200,250,.55), transparent 70%), radial-gradient(520px 460px at 5% 60%, rgba(255,149,0,.3), transparent 70%), linear-gradient(155deg,#cfe0ff,#e3d6ff 55%,#ffd8e6)',
     'radial-gradient(500px 420px at 85% 8%, rgba(60,140,230,.5), transparent 70%), radial-gradient(520px 460px at 5% 60%, rgba(190,90,60,.3), transparent 70%), linear-gradient(155deg,#0b2a66,#3d1f80 55%,#7a2459)']
 };
-const LOOK_DEFAULT = { glass: true, a: 40, blur: 24, bg: 'neutral', color: '#7f9cc7' };
+// Leitfarbe je Hintergrund (hell, dunkel) für den Beleg-Knopf
+const BG_TONES = { neutral: ['#aab3c6', '#4b5568'], nebel: ['#9bbbe0', '#2f4f7a'], salbei: ['#9fc2a9', '#2f5a42'], sand: ['#d2bc9c', '#6a5740'], graphit: ['#9a9fab', '#4a4e57'], aurora: ['#a495e6', '#5a3a9a'] };
+const LOOK_DEFAULT ={ glass: true, a: 40, blur: 24, bg: 'neutral', color: '#7f9cc7' };
 function getLook() {
   let legacy = {}; try { legacy = JSON.parse(localStorage.getItem(LS.look) || '{}'); } catch { /* ignorieren */ }
   const { id, updatedAt, deleted, ...rest } = act('prefs').find(x => x.id === 'look') || {};
@@ -1387,6 +1389,8 @@ function applyLook(preview) {
   r.dataset.glass = L.glass ? 'on' : 'off';
   r.style.setProperty('--ga', (0.95 - L.a * 0.0065).toFixed(3));
   r.style.setProperty('--blur', L.blur + 'px');
+  const dk = isDark(), tone = L.bg === 'color' ? L.color : (BG_TONES[L.bg] || [])[dk ? 1 : 0];
+  if (tone) r.style.setProperty('--bgtone', tone); else r.style.removeProperty('--bgtone');
   if (fill) { r.style.setProperty('--bgfill', fill); r.dataset.bg = 'on'; } else { r.style.removeProperty('--bgfill'); r.dataset.bg = 'off'; }
 }
 matchMedia('(prefers-color-scheme: dark)').addEventListener?.('change', applyLook);

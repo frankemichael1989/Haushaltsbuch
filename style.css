@@ -282,6 +282,15 @@ html[data-glass="on"] { --card:rgba(var(--card-rgb), var(--ga,.7)); --card2:rgba
 html[data-glass="on"] .card, html[data-glass="on"] .banner, html[data-glass="on"] dialog, html[data-glass="on"] .due {
   -webkit-backdrop-filter:blur(var(--blur,24px)) saturate(190%); backdrop-filter:blur(var(--blur,24px)) saturate(190%);
   border:1px solid var(--edge); box-shadow:inset 0 1px 0 var(--edge2), 0 10px 30px rgba(0,0,0,.08); }
+/* Pop-ups (Dialoge) sind immer deckend, auch wenn der Glaseffekt an ist */
+html[data-glass="on"] dialog { --card:rgb(var(--card-rgb)); --card2:rgb(var(--card2-rgb)); background:rgb(var(--card-rgb));
+  -webkit-backdrop-filter:none; backdrop-filter:none; box-shadow:0 24px 70px rgba(0,0,0,.4); }
+/* Beleg-Knopf: in der Hintergrundfarbe der App, weniger durchsichtig als die Karten */
+.btn.scan { display:block; width:100%; padding:13px 16px; font-size:1rem; color:var(--text);
+  background:color-mix(in srgb, var(--bgtone, var(--primary)) 82%, transparent);
+  border:1px solid color-mix(in srgb, var(--bgtone, var(--primary)) 100%, #000 18%);
+  box-shadow:0 2px 10px color-mix(in srgb, var(--bgtone, var(--primary)) 55%, transparent); }
+.btn.scan:active { filter:brightness(.94); }
 html[data-glass="on"] .banner { border-left:4px solid var(--primary); }
 html[data-glass="on"] .seg button.on { background:rgba(var(--card-rgb), .95); }
 html[data-glass="on"] .top { -webkit-backdrop-filter:blur(var(--blur,24px)) saturate(190%); backdrop-filter:blur(var(--blur,24px)) saturate(190%); }
